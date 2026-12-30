@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Couple World 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0d0f14; color: #fff; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; z-index: 10;
+      background: rgba(18, 22, 32, 0.85); border: 1px solid rgba(255,255,255,0.12);
+      padding: 10px 12px; border-radius: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    }
+    input, button {
+      background: #1c2230; color: #fff; border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 8px; padding: 6px 10px; font-size: 13px;
+    }
+    button { background: #5b5ce6; border: none; cursor: pointer; font-weight: 600; }
+    #status { font-size: 12px; opacity: 0.85; }
+    #pads {
+      position: fixed; bottom: 18px; left: 18px; z-index: 10;
+      display: grid; grid-template-columns: repeat(3, 48px); gap: 6px;
+    }
+    .pad { width: 48px; height: 48px; border-radius: 12px; background: rgba(255,255,255,0.12); font-size: 16px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <input id="playerId" value="dino_01" placeholder="Player ID" style="width:105px" />
+    <button id="joinBtn">Join World</button>
+    <a href="./character-studio.html" style="color:#a5b4fc;font-size:12px;text-decoration:none;">Studio</a>
+    <span id="status">Ready</span>
+  </div>
+
+  <div id="pads">
+    <div></div><button class="pad" data-dir="up">▲</button><div></div>
+    <button class="pad" data-dir="left">◀</button><button class="pad" data-dir="down">▼</button><button class="pad" data-dir="right">▶</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { firebaseConfig } from "./firebase-config.js";
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import { getDatabase, ref, set, onValue, onDisconnect } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x101522);
+
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 200);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.1);
+    dir.position.set(10, 20, 10);
+    scene.add(dir);
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(80, 80),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+    scene.add(new THREE.GridHelper(80, 40, 0x334155, 0x1f2937));
+
+    const players = new Map();
+    const statusEl = document.getElementById("status");
+    const playerInput = document.getElementById("playerId");
+
+    let myId = playerInput.value.trim() || "dino_01";
+    let myState = { name: myId, color: "#6366f1", x: 0, z: 0, rotY: 0 };
+    let unsub = null;
+
+    function makeAvatar(colorHex) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.45, 1.0, 6, 12),
+        new THREE.MeshStandardMaterial({ color: colorHex })
+      );
+      body.position.y = 1.0;
+      g.add(body);
+
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.38, 16, 16),
+        new THREE.MeshStandardMaterial({ color: 0xfde68a })
+      );
+      head.position.y = 2.05;
+      g.add(head);
+      return g;
+    }
+
+    function syncPlayers(data) {
+      const entries = data ? Object.entries(data) : [];
+      const activeIds = new Set(entries.map(([id]) => id));
+
+      for (const [id, mesh] of players.entries()) {
+        if (!activeIds.has(id)) {
+          scene.remove(mesh);
+          players.delete(id);
+        }
+      }
+
+      for (const [id, p] of entries) {
+        let mesh = players.get(id);
+        if (!mesh) {
+          mesh = makeAvatar(p.color || "#6366f1");
+          scene.add(mesh);
+          players.set(id, mesh);
+        }
+        mesh.position.lerp(new THREE.Vector3(p.x || 0, 0, p.z || 0), 0.35);
+        mesh.rotation.y = p.rotY || 0;
+        if (id === myId) {
+          myState.name = p.name || myId;
+          myState.color = p.color || "#6366f1";
+        }
+      }
+    }
+        function joinWorld() {
+      myId = (playerInput.value.trim() || "dino_01").replace(/[^a-zA-Z0-9_-]/g, "");
+      playerInput.value = myId;
+      if (unsub) unsub();
+
+      const profileRef = ref(db, `profiles/${myId}`);
+      onValue(profileRef, (snap) => {
+        const prof = snap.val() || {};
+        myState.name = prof.name || myId;
+        myState.color = prof.color || "#6366f1";
+        set(ref(db, `world/players/${myId}`), myState);
+      }, { onlyOnce: true });
+
+      const worldRef = ref(db, "world/players");
+      let latest = {};
+      unsub = onValue(worldRef, (snap) => {
+        latest = snap.val() || {};
+        syncPlayers(latest);
+        statusEl.textContent = `Online: ${Object.keys(latest).length}`;
+      });
+
+      onDisconnect(ref(db, `world/players/${myId}`)).remove();
+    }
+
+    document.getElementById("joinBtn").addEventListener("click", joinWorld);
+
+    const keys = new Set();
+    addEventListener("keydown", (e) => keys.add(e.key.toLowerCase()));
+    addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+
+    const padDirs = { up: false, down: false, left: false, right: false };
+    document.querySelectorAll(".pad").forEach((btn) => {
+      const d = btn.dataset.dir;
+      const on = (e) => { e.preventDefault(); padDirs[d] = true; };
+      const off = () => { padDirs[d] = false; };
+      btn.addEventListener("pointerdown", on);
+      btn.addEventListener("pointerup", off);
+      btn.addEventListener("pointerleave", off);
+      btn.addEventListener("pointercancel", off);
+    });
+
+    let lastPush = 0;
+    function animate(now) {
+      requestAnimationFrame(animate);
+
+      const speed = 0.14;
+      let moved = false;
+      const forward = keys.has("w") || keys.has("arrowup") || padDirs.up;
+      const back = keys.has("s") || keys.has("arrowdown") || padDirs.down;
+      const left = keys.has("a") || keys.has("arrowleft") || padDirs.left;
+      const right = keys.has("d") || keys.has("arrowright") || padDirs.right;
+
+      if (forward) { myState.z -= speed; myState.rotY = Math.PI; moved = true; }
+      if (back)    { myState.z += speed; myState.rotY = 0; moved = true; }
+      if (left)    { myState.x -= speed; myState.rotY = -Math.PI / 2; moved = true; }
+      if (right)   { myState.x += speed; myState.rotY = Math.PI / 2; moved = true; }
+
+      const me = players.get(myId);
+      if (me) {
+        me.position.set(myState.x, 0, myState.z);
+        me.rotation.y = myState.rotY;
+        camera.position.lerp(new THREE.Vector3(myState.x, 7.5, myState.z + 10), 0.1);
+        camera.lookAt(myState.x, 1.2, myState.z);
+      } else {
+        camera.position.set(0, 7.5, 10);
+        camera.lookAt(0, 1.2, 0);
+      }
+
+      if (moved && now - lastPush > 90) {
+        lastPush = now;
+        set(ref(db, `world/players/${myId}`), myState);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    joinWorld();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
