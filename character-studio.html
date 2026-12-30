@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Character Studio</title>
+  <style>
+    body { font-family: sans-serif; background: #111; color: #fff; padding: 24px; }
+    .box { max-width: 420px; margin: auto; display: flex; flex-direction: column; gap: 12px; }
+    input, button { padding: 12px; border-radius: 8px; border: none; font-size: 16px; }
+    button { background: #4f46e5; color: #fff; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Character Studio</h2>
+    <input id="playerId" placeholder="Player ID (e.g. osanda)" />
+    <input id="charName" placeholder="Character Name" />
+    <label>Outfit Color <input id="outfitColor" type="color" value="#ff4d6d" /></label>
+    <button id="loadBtn" type="button">Load Profile</button>
+    <button id="saveBtn" type="button">Save Character</button>
+    <p id="status"></p>
+  </div>
+
+  <script type="module">
+    import { saveCharacterProfile, loadCharacterProfile } from "./world-sync.js";
+
+    const playerIdEl = document.getElementById("playerId");
+    const charNameEl = document.getElementById("charName");
+    const outfitColorEl = document.getElementById("outfitColor");
+    const statusEl = document.getElementById("status");
+
+    document.getElementById("loadBtn").addEventListener("click", async () => {
+      const id = playerIdEl.value.trim();
+      if (!id) return (statusEl.textContent = "Player ID දාන්න.");
+      const data = await loadCharacterProfile(id);
+      if (!data) return (statusEl.textContent = "Profile එක හමුවුණේ නෑ.");
+      charNameEl.value = data.name || "";
+      outfitColorEl.value = data.outfitColor || "#ff4d6d";
+      statusEl.textContent = "Loaded!";
+    });
+
+    document.getElementById("saveBtn").addEventListener("click", async () => {
+      const id = playerIdEl.value.trim();
+      if (!id) return (statusEl.textContent = "Player ID දාන්න.");
+      await saveCharacterProfile(id, {
+        name: charNameEl.value.trim() || id,
+        outfitColor: outfitColorEl.value
+      });
+      localStorage.setItem("cw_player_id", id.toLowerCase());
+      statusEl.textContent = "Saved to Firebase!";
+    });
+  </script>
+</body>
+</html>
